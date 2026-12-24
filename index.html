@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Orbit Hop</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#1d1a4e}
+canvas{display:block;width:100%;height:100%;touch-action:none;user-select:none}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Orbit Hop. Tap or press space to jump."></canvas>
+<script>
+const cv=document.getElementById("c"),g=cv.getContext("2d");
+const COLORS=["#ff7a59","#ffd166","#4ecdc4","#ff6fae","#9b8cff","#8ee26b"];
+let W,H,k,planets,ball,cam,score,combo,best=0,state="start",msg="",msgT=0,last=0,deadT=0,audio;
+try{best=+localStorage.getItem("orbitBest")||0}catch(e){}
+const stars=Array.from({length:70},()=>({x:Math.random(),y:Math.random(),r:Math.random()*1.5+.5}));
+
+function resize(){
+  const d=devicePixelRatio||1;
+  cv.width=innerWidth*d;cv.height=innerHeight*d;
+  k=Math.min(cv.width/400,cv.height/640);
+  W=cv.width/k;H=cv.height/k;
+}
+addEventListener("resize",resize);resize();
+
+function beep(f){
+  try{
+    audio=audio||new AudioContext();audio.resume();
+    const o=audio.createOscillator(),v=audio.createGain(),t=audio.currentTime;
+    o.type="triangle";o.frequency.value=f;
+    v.gain.setValueAtTime(.12,t);v.gain.exponentialRampToValueAtTime(.001,t+.18);
+    o.connect(v);v.connect(audio.destination);o.start();o.stop(t+.2);
+  }catch(e){}
+}
+
+// x is measured from the centre of the screen
+function addPlanet(){
+  const p=planets[planets.length-1],n=planets.length;
+  let x=(Math.random()*240)-120;
+  if(Math.abs(x-p.x)<50) x=p.x>0?p.x-100:p.x+100;
+  planets.push({x,y:p.y-(150+Math.random()*50),
+    r:Math.max(30,52-n*.6),color:COLORS[n%COLORS.length]});
+}
+
+function reset(){
+  planets=[{x:0,y:0,r:55,color:COLORS[2]}];
+  for(let i=0;i<6;i++)addPlanet();
+  ball={on:0,a:Math.PI/2,dir:1,x:0,y:55,vx:0,vy:0,trail:[]};
+  cam=0;score=0;combo=0;msg="";
+}
+reset();
+
+function jump(){
+  if(state==="over"){ if(performance.now()-deadT>500){reset();state="play";} return; }
+  state="play";
+  if(ball.on===null)return;
+  const sp=520;
+  ball.vx=-Math.sin(ball.a)*ball.dir*sp;
+  ball.vy=Math.cos(ball.a)*ball.dir*sp;
+  ball.from=ball.on;ball.on=null;beep(330);
+}
+addEventListener("pointerdown",e=>{e.preventDefault();jump()});
+addEventListener("keydown",e=>{if(e.code==="Space"){e.preventDefault();if(!e.repeat)jump()}});
+
+function land(i){
+  const p=planets[i],rx=ball.x-p.x,ry=ball.y-p.y;
+  const cross=rx*ball.vy-ry*ball.vx;
+  const miss=Math.abs(cross)/Math.hypot(ball.vx,ball.vy);
+  ball.on=i;ball.a=Math.atan2(ry,rx);ball.dir=cross>0?1:-1;
+  const skipped=i-ball.from-1;
+  combo=miss<p.r*.4?combo+1:0;
+  const gain=1+skipped*2+combo;
+  score+=gain;
+  msg=combo?"Perfect! +"+gain:skipped?"Skip! +"+gain:"+"+gain;msgT=1;
+  beep(440+Math.min(combo,8)*70);
+  while(planets.length<i+7)addPlanet();
+}
+
+function update(dt){
+  msgT-=dt;
+  if(ball.on!==null){
+    const p=planets[ball.on];
+    ball.a+=ball.dir*Math.min(5,2.6+ball.on*.06)*dt;
+    ball.x=p.x+Math.cos(ball.a)*p.r;ball.y=p.y+Math.sin(ball.a)*p.r;
+    cam+=(p.y-cam)*Math.min(1,dt*5);
+  }else{
+    // small steps so a fast ball cannot pass through a ring
+    for(let s=0;s<6&&ball.on===null;s++){
+      ball.x+=ball.vx*dt/6;ball.y+=ball.vy*dt/6;
+      for(let i=ball.from+1;i<planets.length;i++){
+        const p=planets[i];
+        if(Math.hypot(ball.x-p.x,ball.y-p.y)<=p.r){land(i);break}
+      }
+    }
+    if(ball.on===null&&(Math.abs(ball.x)>W/2+20||ball.y>cam+H*.4||ball.y<cam-H)){
+      state="over";deadT=performance.now();beep(110);
+      if(score>best){best=score;try{localStorage.setItem("orbitBest",best)}catch(e){}}
+    }
+  }
+  ball.trail.push([ball.x,ball.y]);
+  if(ball.trail.length>14)ball.trail.shift();
+}
+
+function circle(x,y,r,fill){g.beginPath();g.arc(x,y,r,0,7);g.fillStyle=fill;g.fill()}
+function text(t,y,size,color="#fff"){
+  g.font=`800 ${size}px "Trebuchet MS",sans-serif`;g.textAlign="center";
+  g.fillStyle=color;g.fillText(t,W/2,y);
+}
+
+function draw(){
+  g.setTransform(k,0,0,k,0,0);
+  g.fillStyle="#1d1a4e";g.fillRect(0,0,W,H);
+  for(const s of stars) circle(s.x*W,((s.y*H-cam*.15)%H+H)%H,s.r,"#8d89d6");
+  g.save();g.translate(W/2,H*.7-cam);
+  planets.forEach((p,i)=>{
+    g.setLineDash([4,7]);g.lineWidth=2;g.strokeStyle=p.color;
+    g.beginPath();g.arc(p.x,p.y,p.r,0,7);g.stroke();g.setLineDash([]);
+    const R=p.r*.55,sh=g.createRadialGradient(p.x-R*.4,p.y-R*.4,1,p.x,p.y,R);
+    sh.addColorStop(0,"#fff");sh.addColorStop(.25,p.color);sh.addColorStop(1,"#3a2a6e");
+    circle(p.x,p.y,R,sh);
+  });
+  // aim guide for the first few planets
+  if(ball.on!==null&&ball.on<3){
+    for(let d=15;d<110;d+=15)
+      circle(ball.x-Math.sin(ball.a)*ball.dir*d,ball.y+Math.cos(ball.a)*ball.dir*d,2,"#ffffff99");
+  }
+  ball.trail.forEach(([x,y],i)=>circle(x,y,i*.5,`rgba(255,255,255,${i/40})`));
+  circle(ball.x,ball.y,9,"#fff");
+  g.restore();
+
+  if(state==="play"){
+    text(score,70,52);
+    if(msgT>0)text(msg,105,20,"#ffd166");
+  }else if(state==="start"){
+    text("Orbit Hop",90,46);
+    text("Tap or press space to jump",H-70,19);
+    text("Best: "+best,H-40,16,"#b9b5f5");
+  }else{
+    g.fillStyle="#1d1a4ecc";g.fillRect(0,0,W,H);
+    text("Score "+score,H/2-30,46);
+    text("Best "+best,H/2+10,22,"#ffd166");
+    text("Tap to play again",H/2+70,19);
+  }
+}
+
+function loop(t){
+  const dt=Math.min(.033,(t-last)/1000||0);last=t;
+  if(state!=="over")update(dt);
+  draw();requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
